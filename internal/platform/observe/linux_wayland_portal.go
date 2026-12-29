@@ -147,16 +147,17 @@ func (b *linuxWaylandBackend) ActiveWindow(ctx context.Context, _ []int) (domain
 	}
 	b.mu.Lock()
 	conn := b.conn
-	var primaryBounds domain.Rect
-	if len(b.streams) > 0 {
-		primaryBounds = b.streams[0].display.LogicalBounds
+	var streamDisplays []domain.DisplayInfo
+	for _, st := range b.streams {
+		streamDisplays = append(streamDisplays, st.display)
 	}
 	b.mu.Unlock()
+	primaryBounds := unionLogicalBounds(streamDisplays)
 
 	locked := b.opts.isLocked(ctx, conn)
 	if !primaryBounds.Valid() {
 		if outs, err := b.opts.enumerateOutputs(ctx); err == nil && len(outs) > 0 {
-			primaryBounds = outs[0].LogicalBounds
+			primaryBounds = unionLogicalBounds(outs)
 		}
 	}
 	integrity := domain.IntegrityMedium
@@ -171,6 +172,27 @@ func (b *linuxWaylandBackend) ActiveWindow(ctx context.Context, _ []int) (domain
 		IsSecureInput: locked,
 		SensitiveApp:  locked,
 	}, nil, nil
+}
+
+// unionLogicalBounds returns the bounding box of all valid display logical bounds, so the desktop
+// pseudo-window covers every authorized monitor; per-display checks still reject gaps.
+func unionLogicalBounds(displays []domain.DisplayInfo) domain.Rect {
+	var u domain.Rect
+	have := false
+	for _, d := range displays {
+		r := d.LogicalBounds
+		if !r.Valid() {
+			continue
+		}
+		if !have {
+			u, have = r, true
+			continue
+		}
+		x0, y0 := min(u.X, r.X), min(u.Y, r.Y)
+		x1, y1 := max(u.X+u.Width, r.X+r.Width), max(u.Y+u.Height, r.Y+r.Height)
+		u = domain.Rect{X: x0, Y: y0, Width: x1 - x0, Height: y1 - y0}
+	}
+	return u
 }
 
 func (b *linuxWaylandBackend) ActiveDisplayID(_ context.Context, displays []domain.DisplayInfo, _ domain.WindowIdentity) string {
